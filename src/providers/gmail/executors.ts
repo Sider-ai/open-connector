@@ -5,6 +5,7 @@ import type {
   ProviderExecutors,
   ProviderProxyExecutor,
 } from "../../core/types.ts";
+import type { ProviderOAuthRuntime } from "../../oauth/oauth-token.ts";
 import type { IntegrationDefinition } from "../../triggers/common/integration.ts";
 import type { PollDefinition } from "../../triggers/common/poll.ts";
 import type { ProviderActionHandlers } from "../provider-executors.ts";
@@ -25,6 +26,7 @@ import {
   googleServiceAccountValidator,
   resolveGoogleAccessToken,
 } from "../googledrive/runtime-auth.ts";
+import { readGoogleUserInfo } from "../googledrive/runtime-userinfo.ts";
 import { defineProviderExecutors } from "../provider-executors.ts";
 import { defineProviderProxy } from "../provider-proxy.ts";
 import {
@@ -55,6 +57,7 @@ import {
 import { readGmailAttachments } from "./mime-attachments.ts";
 import { decodeMimeSubject, encodeMimeMessage, readMimeReplyHeaders, updateMimeMessage } from "./mime.ts";
 import { gmailOAuthScopes } from "./scopes.ts";
+import { revokeAccessToken } from "./shared/revocation.ts";
 import { gmailMessageReceived } from "./trigger-on-message-received.ts";
 
 const service = "gmail";
@@ -311,12 +314,12 @@ export const proxy: ProviderProxyExecutor = defineProviderProxy({
 });
 
 export const credentialValidators: CredentialValidators = {
-  async oauth2(input, { fetcher }) {
-    const profile = await getProfile("me", input.accessToken, fetcher);
+  async oauth2(input, { fetcher, signal }) {
+    const profile = await readGoogleUserInfo({ accessToken: input.accessToken, fetcher, signal });
     return {
       profile: {
-        accountId: profile.emailAddress,
-        displayName: profile.emailAddress,
+        accountId: profile.email,
+        displayName: profile.email,
       },
     };
   },
@@ -1439,3 +1442,5 @@ async function readGmailError(response: Response): Promise<ProviderRequestError>
 }
 
 export const triggers: readonly (IntegrationDefinition | PollDefinition)[] = [gmailMessageReceived];
+
+export const oauth: ProviderOAuthRuntime = { revokeAccessToken };

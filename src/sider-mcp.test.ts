@@ -421,6 +421,24 @@ describe("MCP server", () => {
     });
   });
 
+  it("keeps unscoped accounts outside a scoped MCP grant even when the connection ID is allowed", async () => {
+    const policy = new ActionPolicyService().createSnapshot(emptyPolicyRules(), {
+      scope: "tenant-a",
+      allowedConnections: ["connection-default"],
+      allowedActions: ["*"],
+      blockedActions: [],
+      allowedProxies: [],
+    });
+    await withAuthenticatedMcpClient(
+      async (client) => {
+        const result = await client.callTool({ name: "list_connections", arguments: { service: "example_auth" } });
+        expect(result.structuredContent).toEqual({ ok: true, data: [] });
+      },
+      new MemoryRunLogStore(),
+      { getPolicySnapshot: async () => policy },
+    );
+  });
+
   it("keeps virtual no-auth connections discoverable without a connection grant", async () => {
     const policy = new ActionPolicyService().createSnapshot(emptyPolicyRules(), {
       allowedActions: [],
@@ -1059,6 +1077,13 @@ class MemoryRunLogStore implements IRunLogStore {
 
   async get(id: string): Promise<RunLog | undefined> {
     return this.runs.find((run) => run.id === id);
+  }
+
+  async deleteByScope(scope: string): Promise<number> {
+    const remaining = this.runs.filter((run) => run.scope !== scope);
+    const removed = this.runs.length - remaining.length;
+    this.runs.splice(0, this.runs.length, ...remaining);
+    return removed;
   }
 
   async list(): Promise<RunLogPage> {

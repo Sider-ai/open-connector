@@ -1,4 +1,5 @@
 import type { CredentialValidators, ProviderExecutors, ProviderProxyExecutor } from "../../core/types.ts";
+import type { ProviderOAuthRuntime } from "../../oauth/oauth-token.ts";
 import type { ProviderActionHandlers, OAuthProviderContext } from "../provider-executors.ts";
 
 import {
@@ -20,6 +21,7 @@ import {
   readProviderJsonBody,
   requiredInputString,
 } from "../provider-runtime.ts";
+import { revokeAccessToken } from "./revocation.ts";
 
 const service = "box";
 const boxApiBaseUrl = "https://api.box.com/2.0";
@@ -426,6 +428,14 @@ function commaSeparated(value: unknown): string | undefined {
   return values.length > 0 ? values.join(",") : undefined;
 }
 
+import type { IntegrationDefinition } from "../../triggers/common/integration.ts";
+
+import { boxItemEvent } from "./trigger-on-item-event.ts";
+
 function setQuery(url: URL, name: string, value: string | number | boolean | undefined): void {
   if (value != null) url.searchParams.set(name, String(value));
 }
+
+export const triggers: readonly IntegrationDefinition[] = [boxItemEvent];
+
+export const oauth: ProviderOAuthRuntime = { revokeAccessToken };

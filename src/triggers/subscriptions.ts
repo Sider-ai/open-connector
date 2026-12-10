@@ -14,6 +14,7 @@ import { isDeepStrictEqual } from "node:util";
 import { ExecutionError } from "../core/execution-error.ts";
 import { randomUUIDv7 } from "../core/uuid-v7.ts";
 import { canonicalJsonBytes, digestBytes } from "./common/encoding.ts";
+import { maximumIntegrationBodyBytes } from "./common/integration.ts";
 export type SubscriptionOwner = Pick<
   TriggerSubscription,
   "tokenId" | "service" | "connectionId" | "triggerId" | "connectionRevision" | "providerAccountId"
@@ -120,7 +121,9 @@ export async function executeSubscription(
     existing.status === "active" &&
     input.query.connector_subscription === existing.callbackNonce
   ) {
-    const result = definition.handshake?.(input);
+    if (Buffer.byteLength(input.rawBody, "base64") > (definition.maximumBodyBytes ?? maximumIntegrationBodyBytes))
+      throw new ExecutionError("invalid_input", "Webhook body is too large", "invalid_input");
+    const result = definition.handshake?.({ ...input, callbackSecret: existing.callbackSecret });
     if (result)
       return { result, checkpoint: existing.checkpoint, subscription: { id }, reconcileAt: existing.reconcileAt };
   }
@@ -197,14 +200,10 @@ export async function executeSubscriptionOperation(
     }
     if (input.active && record.status !== "active")
       throw new ExecutionError("invalid_input", "Subscription is being deleted", "conflict");
-    const callback = new URL(record.endpointUrl);
-    callback.searchParams.set("connector_subscription", record.callbackNonce);
-    // Existing registrations retain their original URL for lookup and cleanup.
-    if (record.callbackReference) callback.searchParams.set("connector_reference", record.callbackReference);
     const result = await definition.reconcile({
       active: input.active,
       config: record.config,
-      endpointUrl: callback.href,
+      endpointUrl: subscriptionCallbackUrl(record),
       callbackSecret: record.callbackSecret,
       idempotencyKey: record.callbackNonce,
       connector: proxy,
@@ -240,28 +239,48 @@ export async function executeSubscriptionOperation(
   if (!definition.snapshot.endpoint.methods.includes(input.method))
     throw new ExecutionError("invalid_input", "Unsupported webhook method.");
   const rawBody = Uint8Array.from(Buffer.from(input.rawBody, "base64"));
-  if (rawBody.byteLength > 64 * 1024)
+  if (rawBody.byteLength > (definition.maximumBodyBytes ?? maximumIntegrationBodyBytes))
     throw new ExecutionError("invalid_input", "Webhook body is too large", "invalid_input");
   if (!rawBody.byteLength && !definition.snapshot.endpoint.body.allowEmpty)
     throw new ExecutionError("invalid_input", "Webhook body is required.");
-  const type = input.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
-  if (rawBody.byteLength && type !== "application/json")
-    throw new ExecutionError("invalid_input", "Webhook content type must be application/json.");
+  const rawContentType = input.headers["content-type"];
+  const type = rawContentType?.split(";")[0]?.trim().toLowerCase();
+  const allowedFormats = new Set(definition.snapshot.endpoint.body.formats);
   let payload: unknown = null;
   if (rawBody.byteLength > 0) {
-    const text = new TextDecoder().decode(rawBody);
-    try {
-      payload =
-        type === "application/x-www-form-urlencoded" ? Object.fromEntries(new URLSearchParams(text)) : JSON.parse(text);
-    } catch (error) {
-      if (error instanceof SyntaxError)
-        throw new ExecutionError("invalid_input", "Invalid webhook JSON payload", "invalid_input");
-      throw error;
+    if (type === "application/json" && allowedFormats.has("json")) {
+      const text = new TextDecoder().decode(rawBody);
+      try {
+        payload = JSON.parse(text);
+      } catch (error) {
+        if (error instanceof SyntaxError)
+          throw new ExecutionError("invalid_input", "Invalid webhook JSON payload", "invalid_input");
+        throw error;
+      }
+    } else if (type === "application/x-www-form-urlencoded" && allowedFormats.has("form")) {
+      const text = new TextDecoder().decode(rawBody);
+      payload = Object.fromEntries(new URLSearchParams(text));
+    } else if (type === "multipart/form-data" && allowedFormats.has("multipart") && rawContentType) {
+      try {
+        const form = await new Response(rawBody, { headers: { "content-type": rawContentType } }).formData();
+        const parsed: Record<string, string> = {};
+        for (const [key, value] of form.entries()) {
+          if (typeof value === "string") parsed[key] = value;
+        }
+        payload = parsed;
+      } catch {
+        throw new ExecutionError("invalid_input", "Invalid webhook multipart payload", "invalid_input");
+      }
+    } else if (type?.startsWith("text/") && allowedFormats.has("text")) {
+      payload = new TextDecoder().decode(rawBody);
+    } else {
+      throw new ExecutionError("invalid_input", `Unsupported webhook content type: ${type ?? "missing"}.`);
     }
   }
   if (Array.isArray(payload) && !definition.snapshot.endpoint.body.allowArray)
     throw new ExecutionError("invalid_input", "Webhook body must not be an array.");
   const result = await definition.receive({
+    endpointUrl: subscriptionCallbackUrl(record),
     bindingId: id,
     callbackSecret: record.callbackSecret,
     config: record.config,
@@ -287,4 +306,12 @@ export async function executeSubscriptionOperation(
     subscription: { id },
     reconcileAt: record.reconcileAt,
   };
+}
+
+function subscriptionCallbackUrl(record: TriggerSubscription): string {
+  const callback = new URL(record.endpointUrl);
+  callback.searchParams.set("connector_subscription", record.callbackNonce);
+  // Existing registrations retain their original URL for lookup and cleanup.
+  if (record.callbackReference) callback.searchParams.set("connector_reference", record.callbackReference);
+  return callback.href;
 }

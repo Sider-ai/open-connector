@@ -1,11 +1,15 @@
 import type { ProviderDefinition } from "../../core/types.ts";
 
 import { trelloActions } from "./actions.ts";
+import { snapshot } from "./trigger-on-model-event.definition.ts";
+import { triggerPermissions } from "./trigger-permissions.ts";
 
 const service = "trello";
 
 export const provider: ProviderDefinition = {
   service,
+  triggers: [snapshot],
+  triggerPermissions,
   displayName: "Trello",
   categories: ["Productivity"],
   authTypes: ["oauth2", "custom_credential"],
@@ -36,6 +40,15 @@ export const provider: ProviderDefinition = {
     {
       type: "custom_credential",
       fields: [
+        {
+          key: "apiSecret",
+          label: "API Secret",
+          inputType: "password",
+          secret: true,
+          required: false,
+          description:
+            "Optional API Secret from https://trello.com/apps/admin for verifying native webhook signatures.",
+        },
         {
           key: "apiKey",
           label: "API Key",

@@ -18,7 +18,7 @@ const pkceProvider: ProviderDefinition = {
   auth: [
     {
       type: "oauth2",
-      authorizationUrl: "https://provider.example.com/oauth/authorize",
+      authorizationUrl: "https://provider.example.com/oauth/authorize?scope=write",
       tokenUrl: "https://provider.example.com/oauth/token",
       scopes: ["read", "write"],
       tokenEndpointAuthMethod: "client_secret_post",
@@ -56,6 +56,12 @@ describe("OAuthAuthorizationService", () => {
     expect(url.searchParams.get("state")).toBe(prepared.pending.state);
     expect(url.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+  });
+
+  it("removes the endpoint's scope when the host explicitly selects no scopes", async () => {
+    const authorizations = await createAuthorizationService({ requestedScopes: [] });
+    const prepared = await authorizations.prepareAuthorization({ service: "hosted_oauth" });
+    expect(new URL(prepared.authorizationUrl).searchParams.has("scope")).toBe(false);
   });
 
   it("returns a normalized credential without consuming state or persisting a connection", async () => {

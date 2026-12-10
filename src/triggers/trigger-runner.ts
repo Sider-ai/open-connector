@@ -75,6 +75,12 @@ export class TriggerRunner {
         "forbidden",
       );
     const definition = await this.definition(input.service, input.triggerId);
+    const authorizeConnection = async (connectionId: string): Promise<void> => {
+      const target = await this.options.connections.getConnectionGrantTarget(connectionId);
+      const connectionDecision = input.policy.evaluateConnection(target);
+      if (!connectionDecision.allowed)
+        throw new ExecutionError(connectionDecision.code, connectionDecision.message, "forbidden");
+    };
     if (input.request.operation === "sourceReference" && input.request.request.action === "route") {
       if (!("source" in definition) || !definition.source)
         throw new ExecutionError("invalid_input", "This Trigger has no shared Source protocol.");
@@ -84,10 +90,7 @@ export class TriggerRunner {
         definition,
         input.grant!.tokenId,
         input.request.request,
-        (connectionId) => {
-          const decision = input.policy.evaluateConnection(connectionId);
-          if (!decision.allowed) throw new ExecutionError(decision.code, decision.message, "forbidden");
-        },
+        authorizeConnection,
         input.signal,
       );
     }
@@ -101,11 +104,10 @@ export class TriggerRunner {
         input.grant!.tokenId,
         input.connectionId,
         input.request.request,
-        (connectionId) => {
+        async (connectionId) => {
           if (input.connectionId !== connectionId)
             throw new ExecutionError("trigger_not_found", "Select the Source connection by ID.", "not_found");
-          const decision = input.policy.evaluateConnection(connectionId);
-          if (!decision.allowed) throw new ExecutionError(decision.code, decision.message, "forbidden");
+          await authorizeConnection(connectionId);
         },
         input.signal,
       );
@@ -330,18 +332,28 @@ export class TriggerRunner {
       if (!executor)
         throw new ExecutionError("trigger_not_supported", "The provider has no Trigger transport.", "unsupported");
       let oauthClientConfig: ConnectorProxy["oauthClientConfig"];
-      if (service === "jira" && credential.authType === "oauth2") {
+      if (["jira", "box", "trello"].includes(service) && credential.authType === "oauth2") {
         oauthClientConfig = readOAuthClientConfigMetadata(service, credential.metadata);
-        if (!oauthClientConfig?.clientSecret) {
+        if (service === "box" || !oauthClientConfig?.clientSecret || !oauthClientConfig.secretExtra) {
           const configured = await this.options.oauthClientConfigs?.getConfig(service);
           if (oauthClientConfig == null) oauthClientConfig = configured;
           else if (configured?.clientId === oauthClientConfig.clientId)
-            oauthClientConfig = { ...oauthClientConfig, clientSecret: configured.clientSecret };
+            oauthClientConfig = {
+              ...oauthClientConfig,
+              clientSecret: oauthClientConfig.clientSecret || configured.clientSecret,
+              secretExtra: {
+                ...configured.secretExtra,
+                ...Object.fromEntries(
+                  Object.entries(oauthClientConfig.secretExtra ?? {}).filter(([, value]) => value.length > 0),
+                ),
+              },
+            };
         }
       }
       const proxy: ConnectorProxy = {
         authType: credential.authType,
         oauthClientConfig,
+        credentialValues: credential.authType === "oauth2" ? undefined : credential.values,
         providerAccountId: credential.profile.accountId,
         execute: async (request, requestSignal) => {
           signal.throwIfAborted();
@@ -361,7 +373,7 @@ export class TriggerRunner {
           );
           if (result.ok) return result.response;
           const status = optionalInteger(optionalRecord(result.error.details)?.status) ?? 502;
-          return { status, data: { error: result.error.message } };
+          return { status, data: optionalRecord(result.error.details)?.details ?? { error: result.error.message } };
         },
       };
       return {

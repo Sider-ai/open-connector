@@ -3,6 +3,7 @@ import type { ProviderHttpDispatchOptions } from "../core/provider-http-dispatch
 import type { ProviderNetworkPolicy } from "../core/provider-network-policy.ts";
 import type { RuntimeLogger } from "../core/types.ts";
 import type { McpOAuthClientMetadata } from "../custom-mcp/definition.ts";
+import type { CustomProvider } from "../provider.ts";
 import type { RuntimeJwtConfig } from "./api/runtime-jwt.ts";
 import type { S3TransitClientOptions } from "./files/s3-transit-files.ts";
 import type { IStagedTransitFileService } from "./files/transit-file-store.ts";
@@ -19,9 +20,11 @@ import { DEFAULT_OAUTH_CLOSE_DELAY_SECONDS, normalizeOAuthResultOrigins } from "
 import { createRuntimeJwtVerifier } from "./api/runtime-jwt.ts";
 import { createConnectApp } from "./connect-app.ts";
 import { getConnectorAssetDirectory } from "./connector-assets.ts";
+import { registerCustomProviders } from "./custom-providers.ts";
 import { cleanupStagedTransitFiles, createNodeTransitFileUpload } from "./files/node-transit-file-upload.ts";
 import { TransitFileService } from "./files/transit-files.ts";
 import { parseMcpOutputMode } from "./mcp-settings.ts";
+import { releaseAfterResponse } from "./response-lifecycle.ts";
 import { createSecretCodec } from "./secrets/secret-codec.ts";
 import { createDirectoryMigrationSource } from "./storage/migration-source.ts";
 import { createNodeRuntimeDatabase } from "./storage/node-runtime-database.ts";
@@ -102,6 +105,8 @@ export interface ConnectorRuntimeOptions {
   lazySchemas?: boolean;
   /** Provider files whose action schemas stay cached while `lazySchemas` is on. */
   schemaCacheFiles?: number;
+  /** Custom providers registered at startup next to the bundled ones. An invalid definition or a bundled or repeated service id fails startup. */
+  customProviders?: readonly CustomProvider[];
   /** Override the bundled catalog and migrations. */
   assets?: ConnectorAssets;
   /** Receives startup and request diagnostics. Omit for silence. */
@@ -121,6 +126,7 @@ export interface ConnectorRuntimeOptions {
 /** Standard web requests are the host boundary; credentials, databases and framework objects stay private. */
 export interface ConnectorRuntime {
   readonly runtimeAuthConfigured: boolean;
+  /** Cancellation follows SSE bodies until they end. */
   fetch(request: Request): Promise<Response>;
   /** Abort active requests, wait for their handlers, and close owned resources. Safe to call repeatedly. */
   close(): Promise<void>;
@@ -161,6 +167,13 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
     catalogIndexFile: join(assetDirectory, "catalog/apps-index.json"),
     migrationDirectory: join(assetDirectory, "migrations"),
   };
+  // Copy the list so a later change to the host's array cannot split the registry from the catalog.
+  const customProviders = [...(options.customProviders ?? [])];
+  const modules = registerCustomProviders({
+    bundledModules: executorModules,
+    bundledServices: Object.keys(executorModules),
+    customProviders,
+  });
   const secretCodec = createSecretCodec(options.encryptionKey);
   const verifyRuntimeJwt = await createRuntimeJwtVerifier(options.jwt ?? {});
   const lazySchemas = options.lazySchemas ?? true;
@@ -171,7 +184,8 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
     );
   }
   const catalog = await loadCatalog(assets.catalogDir, {
-    executableServices: Object.keys(executorModules),
+    executableServices: Object.keys(modules),
+    customProviders: customProviders.map((provider) => provider.definition),
     lazySchemas,
     lazySchemaCacheFiles: options.schemaCacheFiles,
     lazySchemaIndexFile: assets.catalogIndexFile,
@@ -218,8 +232,9 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
     await cleanupStagedTransitFiles(tempDir, ttlSeconds * 1000);
     const { app, runtimeAuthConfigured, saasCleanup, triggerMaintenance } = await createConnectApp({
       catalog,
+      customProviderServices: customProviders.map((provider) => provider.definition.service),
       network: options.network,
-      providerLoader: new ProviderLoader(executorModules),
+      providerLoader: new ProviderLoader(modules),
       providerHttpDispatch: options.providerHttpDispatch,
       runtimeDatabase: database,
       transitFiles,
@@ -245,8 +260,14 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
     });
     saasCleanup.start();
     triggerMaintenance.start();
-    const shutdown = new AbortController();
+    // Independent controllers prevent SDK abort listeners from pinning completed requests to a runtime-wide signal.
     const pending = new Set<Promise<Response>>();
+    interface ActiveRequest {
+      release: () => void;
+      /** Keep the intermediate Request reachable so Node continues forwarding aborts. */
+      derived: Request;
+    }
+    const active = new Map<AbortController, ActiveRequest>();
     let closing: Promise<void> | undefined;
     return {
       runtimeAuthConfigured,
@@ -256,22 +277,53 @@ export async function createConnectorRuntime(options: ConnectorRuntimeOptions): 
         if (mountPath && url.pathname !== mountPath && !url.pathname.startsWith(`${mountPath}/`))
           return Promise.resolve(new Response("Not found", { status: 404 }));
         url.pathname = url.pathname.slice(mountPath.length) || "/";
-        const forwarded = new Request(
-          url,
-          new Request(request, { signal: AbortSignal.any([request.signal, shutdown.signal]) }),
-        );
-        const response = Promise.resolve().then(() => app.fetch(forwarded));
+        const controller = new AbortController();
+        const caller = request.signal;
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true;
+          active.delete(controller);
+          caller.removeEventListener("abort", follow);
+        };
+        const follow = () => {
+          controller.abort(caller.reason);
+          release();
+        };
+        // Build the forwarded request first: the constructor throws synchronously for a request whose body was already
+        // consumed, and nothing is registered yet that would need cleaning up.
+        // Node forwards an abort through an intermediate Request only while that Request is reachable, so the
+        // registration holds it until the request is released.
+        const derived = new Request(request, { signal: controller.signal });
+        const forwarded = new Request(url, derived);
+        active.set(controller, { release, derived });
+        if (caller.aborted) follow();
+        else caller.addEventListener("abort", follow, { once: true });
+        const response = Promise.resolve()
+          .then(() => app.fetch(forwarded))
+          .then(
+            (produced) => {
+              if (released) return produced;
+              return releaseAfterResponse(produced, controller, release);
+            },
+            (error) => {
+              release();
+              throw error;
+            },
+          );
         pending.add(response);
-        void response.then(
-          () => pending.delete(response),
-          () => pending.delete(response),
-        );
+        const settle = () => pending.delete(response);
+        void response.then(settle, settle);
         return response;
       },
       close() {
         if (!closing) {
           closing = Promise.resolve().then(async () => {
-            shutdown.abort(new Error("Open Connector runtime is closing."));
+            const reason = new Error("Open Connector runtime is closing.");
+            for (const [controller, { release }] of active) {
+              controller.abort(reason);
+              release();
+            }
             await Promise.allSettled([...pending, saasCleanup.close(), triggerMaintenance.close()]);
             try {
               await database.close();

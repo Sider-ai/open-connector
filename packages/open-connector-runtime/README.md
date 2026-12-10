@@ -13,7 +13,7 @@ tenant ownership, authorization policy, credential encryption, rate limits, and 
 npm install @liushuangls/open-connector-runtime
 ```
 
-Node.js 22.18 or newer is required. The package is ESM-only and publishes compiled JavaScript plus TypeScript
+This version requires Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`. The package is ESM-only and publishes compiled JavaScript plus TypeScript
 declarations; consumers do not execute TypeScript from `node_modules`.
 
 ## Load the catalog and executors

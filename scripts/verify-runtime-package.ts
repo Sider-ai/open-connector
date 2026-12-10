@@ -65,6 +65,9 @@ function assertPackContents(pack: PackResult): void {
     "dist/oauth/oauth-authorization-service.d.ts",
     "dist/providers/registry.generated.js",
     "migrations/postgresql/0010_runtime.sql",
+    "migrations/postgresql/0023_scope.sql",
+    "migrations/postgresql/0024_tenant_connect.sql",
+    "dist/provider.d.ts",
   ];
   const missingPaths = requiredPaths.filter((path) => !paths.has(path));
   if (missingPaths.length > 0) {
@@ -134,6 +137,10 @@ import { ProviderLoader } from "@liushuangls/open-connector-runtime/providers/pr
 import { executorModules } from "@liushuangls/open-connector-runtime/providers/registry";
 import { ActionRunner } from "@liushuangls/open-connector-runtime/server/actions/action-runner";
 
+const { defineProviderAction, s } = await import("@liushuangls/open-connector-runtime/provider");
+if (typeof defineProviderAction !== "function" || typeof s.object !== "function") {
+  throw new Error("Packaged custom provider helpers are unavailable.");
+}
 const catalog = await loadCatalog(undefined, { executableServices: ["quickchart"] });
 if (typeof OAuthAuthorizationService !== "function") {
   throw new Error("Packaged host-managed OAuth primitive is unavailable.");

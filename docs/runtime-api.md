@@ -27,14 +27,15 @@ connection grants. Their `allowedProxies` list is empty by default, so a persist
 `/v1/proxy/:service` until a provider service or `*` is explicitly granted.
 
 `allowedConnections` belongs only to stored tokens, not to deployment or Runtime policy. Omit the
-field on create, or send `[]`, for unrestricted connection access. Updates must send the field so a
+field on create, or send `[]`, for unrestricted connection access within the token's scope (an empty
+list never crosses scope boundaries). Updates must send the field so a
 PUT cannot drop an existing restriction. A non-empty list grants exact stable, opaque IDs returned
 by the connection APIs. Omitting `connectionName` on HTTP, MCP, or proxy requests selects the
 target provider's default connection, whose ID must be granted. Denied requests fail before
 credential lookup with HTTP `403` / MCP `connection_not_allowed`. Runtime discovery is filtered to
 granted credential connections; virtual `no_auth` connections do not require grants. Admin `GET /api/connections` and
 `GET /api/actions/:actionId/agent.md` stay unfiltered. Bootstrap runtime tokens and JWTs have no
-stored connection grant, so they remain unrestricted.
+stored connection grant, so they remain unrestricted within the default (unscoped) scope.
 
 Example: two GitHub connections (`default` and `work`) and two tokens:
 
@@ -59,6 +60,8 @@ curl -s -X POST http://localhost:3000/api/runtime-tokens \
 The unrestricted token can omit a connection name or send `work`. The work-only token succeeds only
 with `x-oo-connector-alias: work`, MCP `connectionName: "work"`, or the equivalent proxy alias; an
 omitted name or `default` returns `connection_not_allowed`.
+
+To serve several tenants from one runtime, see [Scopes](scopes.md).
 
 The Node server accepts JWT access tokens when `OOMOL_CONNECT_JWKS_URI`,
 `OOMOL_CONNECT_JWT_ISSUER`, and `OOMOL_CONNECT_JWT_AUDIENCE` are configured together. JWT
@@ -629,7 +632,11 @@ Request body:
 `endpoint` must be a relative path beginning with `/`; absolute URLs are rejected. The runtime keeps
 stored credentials local and lets the provider proxy executor apply provider-specific authentication.
 Successful responses use the standard `/v1` success envelope with `data.status`, `data.headers`, and
-`data.data`.
+`data.data`. On a local-provider connection, an error status returns the provider's `data.status` and
+its response headers in `data.headers`, the same shape a success uses. The provider's error text is the
+envelope `message`, and `data.details` is present only when the provider's error parser supplies details.
+An unfollowed redirect returns neither its body nor its headers. SaaS errors carry only
+`data.details.retryAfter`, and providers with a hand-written proxy executor don't return error headers yet.
 
 Caller cancellation returns HTTP 400 with `errorCode: "execution_cancelled"`. An already cancelled
 request stops before credential resolution; cancellation after dispatch does not undo provider

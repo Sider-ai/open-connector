@@ -77,6 +77,7 @@ const trelloCardSchema = s.object(
     id: s.string("Trello card ID."),
     boardId: s.string("Trello board ID that owns the card."),
     listId: s.string("Trello list ID that contains the card."),
+    memberIds: s.array("IDs of the members assigned to the card.", trelloId("Trello member ID.")),
     name: s.string("Card name."),
     description: s.string("Card description."),
     url: s.url("Public Trello card URL."),
@@ -86,7 +87,19 @@ const trelloCardSchema = s.object(
     dueComplete: s.boolean("Whether the card due date is marked complete."),
   },
   {
-    optional: ["id", "boardId", "listId", "name", "description", "url", "shortUrl", "closed", "due", "dueComplete"],
+    optional: [
+      "id",
+      "boardId",
+      "listId",
+      "memberIds",
+      "name",
+      "description",
+      "url",
+      "shortUrl",
+      "closed",
+      "due",
+      "dueComplete",
+    ],
     additionalProperties: true,
   },
 );
@@ -138,15 +151,23 @@ const trelloAttachmentSchema = s.object(
   {
     id: s.string("Trello attachment ID."),
     name: s.string("Attachment name."),
+    fileName: s.string("Original filename of an uploaded attachment."),
+    mimeType: s.string("MIME type of an uploaded attachment."),
+    isUpload: s.boolean("Whether the attachment is an uploaded file."),
     url: s.url("Attachment URL."),
     bytes: s.nullable(s.integer("Attachment size in bytes.")),
     date: s.dateTime("Attachment creation timestamp in ISO 8601 format."),
   },
   {
-    optional: ["id", "name", "url", "bytes", "date"],
+    optional: ["id", "name", "fileName", "mimeType", "isUpload", "url", "bytes", "date"],
     additionalProperties: true,
   },
 );
+
+const cardAttachmentInput = s.object("Attachment to read.", {
+  cardId: trelloId("Trello card ID or short link."),
+  attachmentId: trelloId("Trello attachment ID."),
+});
 
 const optionalMemberIdInput = {
   memberId: trelloId("Trello member ID or the me shortcut. Defaults to me."),
@@ -498,6 +519,25 @@ export const trelloActions: ActionDefinition[] = [
     }),
   }),
   defineProviderAction(service, {
+    name: "list_card_activity",
+    operationType: "read",
+    description:
+      "List activity on a Trello card, newest first. Pass the last action ID as before to read the next page.",
+    requiredScopes: ["read:board:trello"],
+    inputSchema: s.object(
+      "Card activity to read.",
+      {
+        cardId: trelloId("Trello card ID or short link."),
+        limit: s.integer("Maximum number of actions per page. Defaults to 50.", { minimum: 1, maximum: 1000 }),
+        before: trelloId("Return actions older than this action ID."),
+      },
+      { optional: ["limit", "before"] },
+    ),
+    outputSchema: s.object("Activity returned by Trello.", {
+      actions: s.array("Card actions, newest first.", trelloActionSchema),
+    }),
+  }),
+  defineProviderAction(service, {
     name: "list_card_comments",
     operationType: "read",
     description: "List comment actions on a Trello card.",
@@ -621,6 +661,39 @@ export const trelloActions: ActionDefinition[] = [
     }),
     outputSchema: s.object("The Trello card returned after updating the check item.", {
       card: trelloCardSchema,
+    }),
+  }),
+  defineProviderAction(service, {
+    name: "list_card_attachments",
+    operationType: "read",
+    description: "List uploaded files and external links attached to a Trello card.",
+    requiredScopes: ["read:board:trello"],
+    inputSchema: s.object("Card to read.", { cardId: trelloId("Trello card ID or short link.") }),
+    outputSchema: s.object("Attachments on the card.", {
+      attachments: s.array("Card attachments.", trelloAttachmentSchema),
+    }),
+  }),
+  defineProviderAction(service, {
+    name: "get_card_attachment",
+    operationType: "read",
+    description: "Get metadata for one attachment on a Trello card.",
+    requiredScopes: ["read:board:trello"],
+    inputSchema: cardAttachmentInput,
+    outputSchema: s.object("The requested attachment.", { attachment: trelloAttachmentSchema }),
+  }),
+  defineProviderAction(service, {
+    name: "download_card_attachment",
+    operationType: "read",
+    description:
+      "Download a file uploaded to a Trello card into temporary file storage. For external links, use get_card_attachment.",
+    requiredScopes: ["read:board:trello"],
+    inputSchema: cardAttachmentInput,
+    outputSchema: s.object("The downloaded file in temporary storage.", {
+      fileId: s.string("Transit file ID."),
+      downloadUrl: s.string("URL to retrieve the stored file."),
+      name: s.string("Attachment filename."),
+      mimeType: s.string("Attachment MIME type."),
+      sizeBytes: s.nonNegativeInteger("File size in bytes."),
     }),
   }),
   defineProviderAction(service, {

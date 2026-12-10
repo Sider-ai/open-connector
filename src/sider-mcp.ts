@@ -256,11 +256,11 @@ async function listConnections(options: IMcpServerOptions, service: string | und
   }
   try {
     const connections = service
-      ? await options.connections.listConnectionsByService(service)
-      : await options.connections.listConnections();
+      ? await options.connections.listConnectionsByService(service, policy.within)
+      : await options.connections.listConnections(undefined, policy.within);
     return successPayload(
       connections
-        .filter((connection) => connection.authType === "no_auth" || policy.evaluateConnection(connection.id).allowed)
+        .filter((connection) => connection.authType === "no_auth" || policy.evaluateConnection(connection).allowed)
         .map(serializeConnection),
     );
   } catch (error) {
@@ -276,8 +276,8 @@ async function listApps(options: IMcpServerOptions, query: string | undefined): 
     return errorPayload("internal_error", "Runtime policy is unavailable.");
   }
   const normalized = query?.trim().toLowerCase();
-  const connections = (await options.connections.listConnections()).filter(
-    (connection) => connection.authType === "no_auth" || policy.evaluateConnection(connection.id).allowed,
+  const connections = (await options.connections.listConnections(undefined, policy.within)).filter(
+    (connection) => connection.authType === "no_auth" || policy.evaluateConnection(connection).allowed,
   );
   const defaultConnections = new Map(
     connections.filter((connection) => connection.default).map((connection) => [connection.service, connection]),
@@ -373,7 +373,7 @@ async function getActionGuide(
     return errorPayload("internal_error", "Runtime policy is unavailable.");
   }
   try {
-    const connection = await getSelectedConnectionSummary(options, action.service, connectionName);
+    const connection = await getSelectedConnectionSummary(options, action.service, connectionName, policy.within);
     const connectionDecision = evaluateConnectionGrant(policy, connection);
     if (!connectionDecision.allowed) {
       return errorPayload(connectionDecision.code, connectionDecision.message);
@@ -410,7 +410,7 @@ async function executeAction(
   }
   if (connectionName && policy.evaluate(action).allowed) {
     try {
-      const connection = await getSelectedConnectionSummary(options, action.service, connectionName);
+      const connection = await getSelectedConnectionSummary(options, action.service, connectionName, policy.within);
       const connectionDecision = evaluateConnectionGrant(policy, connection);
       if (!connectionDecision.allowed) {
         return errorPayload(connectionDecision.code, connectionDecision.message);
@@ -426,6 +426,7 @@ async function executeAction(
     connectionName,
     policy,
     runtimeTokenId: options.runtimeGrant?.tokenId,
+    scope: policy.within.scope,
     signal: options.signal,
   });
   if (!run) {
@@ -434,7 +435,7 @@ async function executeAction(
   const executionMeta = createExecutionMeta(run);
   if (!run.result.ok) {
     if (!run.connection && run.result.error?.code === "invalid_input" && policy.evaluate(action).allowed) {
-      const selected = await getSelectedConnectionSummary(options, action.service, connectionName);
+      const selected = await getSelectedConnectionSummary(options, action.service, connectionName, policy.within);
       if (selected && evaluateConnectionGrant(policy, selected).allowed)
         executionMeta.connection = serializeConnection(selected);
     }
@@ -486,7 +487,7 @@ async function describeActionCapability(
 ): Promise<ActionCapability> {
   const snapshot = policy ?? (await getPolicySnapshot(options));
   const provider = options.catalog.providers.find((candidate) => candidate.service === action.service);
-  const connection = await getSelectedConnectionSummary(options, action.service, connectionName);
+  const connection = await getSelectedConnectionSummary(options, action.service, connectionName, snapshot.within);
   return {
     execution: action.execution,
     authTypes: provider?.authTypes ?? [],
@@ -504,7 +505,7 @@ async function describeActionMarkdownContext(
   policy?: ActionPolicySnapshot,
 ): Promise<{ connection?: ConnectionSummary; providerPermissions: string[]; policy: ActionPolicyDecision }> {
   const snapshot = policy ?? (await getPolicySnapshot(options));
-  const connection = await getSelectedConnectionSummary(options, action.service, connectionName);
+  const connection = await getSelectedConnectionSummary(options, action.service, connectionName, snapshot.within);
   return {
     connection: evaluateConnectionGrant(snapshot, connection).allowed ? connection : undefined,
     providerPermissions: action.providerPermissions,
@@ -523,8 +524,9 @@ async function getSelectedConnectionSummary(
   options: IMcpServerOptions,
   service: string,
   connectionName: string | undefined,
+  within: ActionPolicySnapshot["within"],
 ): Promise<ConnectionSummary | undefined> {
-  const connection = await options.connections.getConnectionSummary(service, connectionName);
+  const connection = await options.connections.getConnectionSummary(service, connectionName, undefined, within);
   if (connectionName && connection?.virtual && !connection.default) {
     throw new ConnectionError("connection_not_found", `${service} connection not found: ${connection.connectionName}.`);
   }
@@ -535,7 +537,7 @@ function evaluateConnectionGrant(
   policy: ActionPolicySnapshot,
   connection: ConnectionSummary | undefined,
 ): ActionPolicyDecision {
-  return connection?.authType === "no_auth" ? { allowed: true, checks: [] } : policy.evaluateConnection(connection?.id);
+  return connection?.authType === "no_auth" ? { allowed: true, checks: [] } : policy.evaluateConnection(connection);
 }
 
 function describeSchemaType(schema: JsonSchema | undefined): string {

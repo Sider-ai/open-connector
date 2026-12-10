@@ -27,6 +27,8 @@ const slackAuthorizationOptions: OAuthAuthorizationOption[] = [
 export const provider: ProviderDefinition = {
   service,
   displayName: "Slack",
+  description:
+    "Slack as the signed-in user: reads, searches and posts as them. A pasted bot token acts as that bot and cannot search. For bot posts and events, use Slack Bot.",
   categories: ["Communication", "Productivity"],
   authTypes: ["oauth2", "api_key"],
   auth: [

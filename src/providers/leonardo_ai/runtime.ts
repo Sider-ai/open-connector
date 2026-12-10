@@ -5,11 +5,12 @@ import {
   compactObject,
   objectArray,
   optionalRecord,
+  optionalNumber,
   optionalString,
   requiredRecord,
   requiredString,
 } from "../../core/cast.ts";
-import { encodePathSegment } from "../../core/request.ts";
+import { assertPublicHttpUrl, encodePathSegment } from "../../core/request.ts";
 import {
   createProviderTimeout,
   providerInputError,
@@ -17,6 +18,7 @@ import {
   providerUserAgent,
   ProviderRequestError,
   readProviderJsonBody,
+  requiredResponseRecord,
 } from "../provider-runtime.ts";
 
 interface LeonardoAiRequestOptions {
@@ -24,7 +26,6 @@ interface LeonardoAiRequestOptions {
   baseUrl?: string;
   path: string;
   body?: Record<string, unknown>;
-  mode?: "validate" | "execute";
 }
 
 type LeonardoAiActionHandler = (input: Record<string, unknown>, context: ApiKeyProviderContext) => Promise<unknown>;
@@ -37,6 +38,7 @@ const leonardoAiV1ApiBaseUrl = `${leonardoAiApiRootUrl}/v1`;
 const leonardoAiRequestTimeoutMs = 60_000;
 
 export const leonardoAiActionHandlers: ProviderActionHandlers<"leonardo_ai", LeonardoAiActionHandler> = {
+  remove_background: removeBackground,
   list_models(_input, context) {
     return listModels(context);
   },
@@ -56,7 +58,6 @@ export async function validateLeonardoAiCredential(
   await leonardoAiRequest(
     {
       path: leonardoAiValidationPath,
-      mode: "validate",
     },
     { apiKey, fetcher, signal },
   );
@@ -69,6 +70,47 @@ export async function validateLeonardoAiCredential(
       validationEndpoint: `${leonardoAiV2ApiBaseUrl}${leonardoAiValidationPath}`,
     },
   };
+}
+
+async function removeBackground(input: Record<string, unknown>, context: ApiKeyProviderContext): Promise<unknown> {
+  const parameters = requiredRecord(input.parameters, "parameters", providerInputError);
+  const guidances = requiredRecord(parameters.guidances, "parameters.guidances", providerInputError);
+  for (const field of ["image_reference", "background_image_reference"]) {
+    if (guidances[field] === undefined && field === "background_image_reference") continue;
+    const references = objectArray(guidances[field], field, providerInputError);
+    for (const reference of references) {
+      const image = requiredRecord(reference.image, "image", providerInputError);
+      if (image.type === "URL") {
+        const value = requiredString(image.url, "image.url", providerInputError);
+        if (value.startsWith("data:image/") && value.includes(";base64,")) continue;
+        const url = assertPublicHttpUrl(value, {
+          fieldName: "image.url",
+          createError: providerInputError,
+        });
+        if (url.protocol !== "https:") throw providerInputError("image.url must use HTTPS.");
+      }
+    }
+  }
+  const payload = requiredResponseRecord(
+    await leonardoAiRequest(
+      {
+        method: "POST",
+        path: "/generationssync",
+        body: {
+          model: "remove-bg",
+          parameters,
+          ephemeral: input.ephemeral ?? true,
+          public: input.public ?? false,
+          base64: input.base64,
+        },
+      },
+      context,
+    ),
+    "Leonardo.Ai background removal response",
+  );
+  requiredString(payload.id, "Leonardo.Ai generation id", providerResponseError);
+  objectArray(payload.results, "Leonardo.Ai results", providerResponseError);
+  return payload;
 }
 
 async function listModels(context: ApiKeyProviderContext): Promise<unknown> {
@@ -163,8 +205,21 @@ async function leonardoAiRequest(options: LeonardoAiRequestOptions, context: Api
   try {
     const response = await context.fetcher(url, { ...init, signal: timeout.signal });
     const payload = await readLeonardoAiResponse(response);
+    const errors = optionalRecord(payload)?.errors;
+    if (Array.isArray(errors) && errors.length > 0) {
+      const error = optionalRecord(errors[0]);
+      const upstreamStatus = optionalNumber(optionalRecord(error?.extensions)?.statusCode);
+      throw mapLeonardoAiError(
+        upstreamStatus != null && upstreamStatus >= 400 && upstreamStatus <= 599
+          ? upstreamStatus
+          : response.ok
+            ? 502
+            : response.status,
+        error,
+      );
+    }
     if (!response.ok) {
-      throw mapLeonardoAiError(response.status, payload, options.mode ?? "execute");
+      throw mapLeonardoAiError(response.status, payload);
     }
     return payload;
   } catch (error) {
@@ -191,7 +246,7 @@ async function readLeonardoAiResponse(response: Response): Promise<unknown> {
   });
 }
 
-function mapLeonardoAiError(status: number, payload: unknown, mode: "validate" | "execute"): ProviderRequestError {
+function mapLeonardoAiError(status: number, payload: unknown): ProviderRequestError {
   const payloadRecord = optionalRecord(payload);
   const message =
     optionalString(payloadRecord?.error) ??
@@ -199,16 +254,12 @@ function mapLeonardoAiError(status: number, payload: unknown, mode: "validate" |
     optionalString(payloadRecord?.detail) ??
     `Leonardo.Ai request failed with status ${status}.`;
 
-  if (status === 401 || status === 403) {
-    return new ProviderRequestError(mode === "validate" ? 400 : 401, message, payload);
-  }
-  if (status === 429) {
-    return new ProviderRequestError(429, message, payload);
-  }
-  if (status >= 400 && status < 500) {
-    return new ProviderRequestError(status, message, payload);
-  }
-  return new ProviderRequestError(status >= 500 ? status : 502, message, payload);
+  return new ProviderRequestError(
+    status >= 400 ? status : 502,
+    message,
+    payload,
+    status === 401 || status === 403 ? "provider_error" : undefined,
+  );
 }
 
 function readObjectPayload(value: unknown, label: string): Record<string, unknown> {

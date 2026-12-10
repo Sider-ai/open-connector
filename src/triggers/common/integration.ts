@@ -85,6 +85,7 @@ export interface IntegrationStateContext {
 }
 
 export interface IntegrationReceiveContext {
+  readonly endpointUrl?: string;
   readonly eventSourceId?: string;
   readonly signal?: AbortSignal;
   readonly admit: boolean;
@@ -133,10 +134,15 @@ export type ResourceDefinition =
   | { readonly reconcile: (context: IntegrationReconcileContext) => Promise<IntegrationReconcileResult> };
 
 export interface IntegrationDefinition {
+  readonly maximumBodyBytes?: number;
   readonly callback?: { readonly headers: readonly string[]; readonly query: readonly string[] };
   readonly handshake?: (input: {
+    /** Base64-encoded wire body from the Trigger receive request. */
+    readonly rawBody?: string;
     readonly method: string;
     readonly headers: Readonly<Record<string, string>>;
+    readonly query?: Readonly<Record<string, string>>;
+    readonly callbackSecret?: string;
   }) => Extract<IntegrationReceiveResult, { outcome: "respond" }> | undefined;
   readonly source?: EventSourceDefinition<CreateEventSource, UpdateEventSource, Partial<EventSource>>;
   readonly sourceReceive?: (

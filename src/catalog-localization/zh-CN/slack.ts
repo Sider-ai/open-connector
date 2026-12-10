@@ -1,6 +1,8 @@
 import type { ProviderTranslation } from "../types.ts";
 
 export const translation: ProviderTranslation = {
+  description:
+    "以登录用户本人的身份使用 Slack：以其身份读取、搜索和发送消息。若粘贴机器人令牌，则以该机器人的身份操作，且无法搜索。如需以机器人身份发送消息或接收机器人事件，请使用 Slack Bot。",
   auth: {
     api_key: {
       label: "访问令牌",

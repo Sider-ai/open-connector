@@ -129,11 +129,13 @@ export class OAuthAuthorizationService {
     setAuthorizationParam(authorizationUrl, auth.authorizationRequestFields?.responseType, "response_type", "code");
     setAuthorizationParam(authorizationUrl, auth.authorizationRequestFields?.state, "state", state);
     const effectiveScopes = this.clientConfigs.getEffectiveScopes(service, config);
-    if (effectiveScopes.length > 0 && auth.authorizationRequestFields?.scope !== false) {
-      authorizationUrl.searchParams.set(
-        auth.authorizationRequestFields?.scope ?? "scope",
-        effectiveScopes.join(auth.scopeSeparator ?? " "),
-      );
+    const scopeField = auth.authorizationRequestFields?.scope ?? "scope";
+    if (scopeField !== false) {
+      if (effectiveScopes.length > 0) {
+        authorizationUrl.searchParams.set(scopeField, effectiveScopes.join(auth.scopeSeparator ?? " "));
+      } else {
+        authorizationUrl.searchParams.delete(scopeField);
+      }
     }
     if (pkceCodeVerifier) {
       authorizationUrl.searchParams.set("code_challenge", createPkceCodeChallenge(pkceCodeVerifier));
