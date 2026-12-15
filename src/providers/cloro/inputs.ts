@@ -1,5 +1,5 @@
 import type { JsonSchema } from "../../core/types.ts";
-const countryCodeSchema: JsonSchema = {
+const countryCodeSchema = {
   description: "ISO 3166-1 alpha-2 country code.",
   type: "string",
   enum: [
@@ -254,7 +254,7 @@ const countryCodeSchema: JsonSchema = {
     "ZM",
     "ZW",
   ],
-};
+} satisfies JsonSchema;
 const stateParameterSchema: JsonSchema = {
   description:
     'State code for sub-country geo-targeting (e.g., "CA"). Only valid with country "US". Paid add-on: +2 credits, on top of the base cost and any other add-on ([pricing](/guides/providers#state-level-targeting)).',
@@ -364,22 +364,22 @@ export const chatGPTMonitorRequest: JsonSchema = {
         },
         rawResponse: {
           description:
-            "Include ChatGPT's raw response payload. Paid add-on: one flat +2 credits covers any combination of `rawResponse`, `searchQueries`, `ads` and `shopping` ([pricing](/guides/providers#chatgpt-additional-features)).",
+            "Include ChatGPT's raw response payload. Included in the base price ([pricing](/guides/providers#chatgpt-additional-features)).",
           type: "boolean",
         },
         searchQueries: {
           description:
-            "Include the query fan-out ChatGPT used to generate the response. Paid add-on: one flat +2 credits covers any combination of `rawResponse`, `searchQueries`, `ads` and `shopping` ([pricing](/guides/providers#chatgpt-additional-features)).",
+            "Include the query fan-out ChatGPT used to generate the response. Included in the base price ([pricing](/guides/providers#chatgpt-additional-features)).",
           type: "boolean",
         },
         ads: {
           description:
-            "Include ads displayed in ChatGPT response. ChatGPT currently shows ads only in answers to a follow-up prompt, and far more often on the legacy interface: send `prompt` as an array with `legacy: true`. Paid add-on: one flat +2 credits covers any combination of `rawResponse`, `searchQueries`, `ads` and `shopping` ([pricing](/guides/providers#chatgpt-additional-features)).",
+            "Include ads displayed in ChatGPT response. ChatGPT currently shows ads only in answers to a follow-up prompt, and far more often on the legacy interface: send `prompt` as an array with `legacy: true`. Included in the base price ([pricing](/guides/providers#chatgpt-additional-features)).",
           type: "boolean",
         },
         shopping: {
           description:
-            "Include shopping cards and inline products with pricing and offers. Paid add-on: one flat +2 credits covers any combination of `rawResponse`, `searchQueries`, `ads` and `shopping` ([pricing](/guides/providers#chatgpt-additional-features)).",
+            "Include shopping cards and inline products with pricing and offers. Adds 0.5 credits for each product whose offers load ([pricing](/guides/providers#chatgpt-additional-features)).",
           type: "boolean",
         },
       },
@@ -641,6 +641,43 @@ export const bingAiModeMonitorRequest: JsonSchema = {
   },
   additionalProperties: false,
   description: "Bing AI Mode monitoring parameters.",
+  allOf: [{ if: { required: ["state"] }, then: { properties: { country: { const: "US" } } } }],
+};
+// Meta's services are blocked in CN and RU. In the other 7, Meta AI answers
+// that it is not available in the region on every attempt, so the request fails.
+const metaAiBlockedCountries = new Set(["AF", "CN", "HT", "KH", "NC", "PF", "RU", "UA", "VE"]);
+export const metaAiMonitorRequest: JsonSchema = {
+  required: ["prompt", "country"],
+  type: "object",
+  properties: {
+    prompt: {
+      description: "The prompt to send to Meta AI",
+      type: "string",
+      minLength: 1,
+      maxLength: 10000,
+    },
+    country: {
+      ...countryCodeSchema,
+      enum: countryCodeSchema.enum.filter((code) => !metaAiBlockedCountries.has(code)),
+      description:
+        "Country/region code for localized response, using ISO 3166-1 alpha-2 country codes. Meta AI accepts all countries except AF, CN, HT, KH, NC, PF, RU, UA and VE.",
+    },
+    include: {
+      description: "Optional flags for including additional response formats",
+      type: "object",
+      properties: {
+        html: { description: "Include a URL to the full HTML of the response", type: "boolean" },
+        markdown: {
+          description: "Include markdown-formatted response in the result",
+          type: "boolean",
+        },
+      },
+      additionalProperties: false,
+    },
+    state: stateParameterSchema,
+  },
+  additionalProperties: false,
+  description: "Meta AI monitoring parameters.",
   allOf: [{ if: { required: ["state"] }, then: { properties: { country: { const: "US" } } } }],
 };
 export const bingMonitorRequest: JsonSchema = {

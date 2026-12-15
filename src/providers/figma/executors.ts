@@ -9,7 +9,14 @@ import type { ProviderActionHandlers } from "../provider-executors.ts";
 import type { ProviderRuntimeHandler } from "../provider-executors.ts";
 import type { ProviderFetch } from "../provider-runtime.ts";
 
-import { compactObject, objectArray, optionalRecord, optionalString, requiredRecord } from "../../core/cast.ts";
+import {
+  compactObject,
+  objectArray,
+  optionalRawString,
+  optionalRecord,
+  optionalString,
+  requiredRecord,
+} from "../../core/cast.ts";
 import { defineProviderExecutors } from "../provider-executors.ts";
 import {
   createProviderProxyUrl,
@@ -22,6 +29,8 @@ import {
   createProviderFetch,
   ProviderRequestError,
   providerUserAgent,
+  providerInputError,
+  providerResponseError,
   requiredInputString,
 } from "../provider-runtime.ts";
 
@@ -100,14 +109,17 @@ export const figmaActionHandlers: ProviderActionHandlers<"figma", FigmaActionHan
   delete_comment_reaction(input, context) {
     return deleteCommentReaction(input, context);
   },
-  list_team_projects(input, context) {
-    return listTeamProjects(input, context);
+  list_team_folders(input, context) {
+    return listTeamFolders(input, context);
   },
-  get_project_metadata(input, context) {
-    return getProjectMetadata(input, context);
+  list_folder_subfolders(input, context) {
+    return listFolderSubfolders(input, context);
   },
-  list_project_files(input, context) {
-    return listProjectFiles(input, context);
+  get_folder_metadata(input, context) {
+    return getFolderMetadata(input, context);
+  },
+  list_folder_files(input, context) {
+    return listFolderFiles(input, context);
   },
   list_file_components(input, context) {
     return listFileComponents(input, context);
@@ -489,26 +501,29 @@ async function deleteCommentReaction(input: Record<string, unknown>, context: Fi
   };
 }
 
-async function listTeamProjects(input: Record<string, unknown>, context: FigmaActionContext): Promise<unknown> {
+async function listTeamFolders(input: Record<string, unknown>, context: FigmaActionContext): Promise<unknown> {
+  const teamId = encodeURIComponent(requiredInputString(input.teamId, "teamId"));
   const raw = await figmaGetJson({
-    path: `/v1/teams/${encodeURIComponent(requiredInputString(input.teamId, "teamId"))}/projects`,
+    path: `/v2/teams/${teamId}/folders`,
     auth: context.auth,
     fetcher: context.fetcher,
     signal: context.signal,
     phase: "execute",
   });
-  const record = readProviderObject(raw, "malformed figma team projects response");
+  const record = readProviderObject(raw, "malformed figma team folders response");
 
   return {
-    projects: readProviderArray(record.projects, "malformed figma projects response"),
+    folders: readProviderArray(record.folders, "malformed figma folders response"),
     raw: record,
   };
 }
 
-async function getProjectMetadata(input: Record<string, unknown>, context: FigmaActionContext): Promise<unknown> {
+async function getFolderMetadata(input: Record<string, unknown>, context: FigmaActionContext): Promise<unknown> {
+  const folderId = encodeURIComponent(requiredInputString(input.folderId, "folderId"));
+
   return {
     metadata: await figmaGetJson({
-      path: `/v1/projects/${encodeURIComponent(requiredInputString(input.projectId, "projectId"))}/meta`,
+      path: `/v2/folders/${folderId}/meta`,
       auth: context.auth,
       fetcher: context.fetcher,
       signal: context.signal,
@@ -517,9 +532,10 @@ async function getProjectMetadata(input: Record<string, unknown>, context: Figma
   };
 }
 
-async function listProjectFiles(input: Record<string, unknown>, context: FigmaActionContext): Promise<unknown> {
+async function listFolderFiles(input: Record<string, unknown>, context: FigmaActionContext): Promise<unknown> {
+  const folderId = encodeURIComponent(requiredInputString(input.folderId, "folderId"));
   const raw = await figmaGetJson({
-    path: `/v1/projects/${encodeURIComponent(requiredInputString(input.projectId, "projectId"))}/files`,
+    path: `/v2/folders/${folderId}/files`,
     auth: context.auth,
     fetcher: context.fetcher,
     signal: context.signal,
@@ -528,10 +544,40 @@ async function listProjectFiles(input: Record<string, unknown>, context: FigmaAc
       branch_data: input.branchData,
     }),
   });
-  const record = readProviderObject(raw, "malformed figma project files response");
+  const record = readProviderObject(raw, "malformed figma folder files response");
 
   return {
-    files: readProviderArray(record.files, "malformed figma project files response"),
+    files: readProviderArray(record.files, "malformed figma folder files response"),
+    raw: record,
+  };
+}
+
+async function listFolderSubfolders(input: Record<string, unknown>, context: FigmaActionContext): Promise<unknown> {
+  const folderId = requiredInputString(input.folderId, "folderId");
+  if (folderId === "." || folderId === "..") {
+    throw providerInputError("folderId must not be a dot segment");
+  }
+  const raw = await figmaGetJson({
+    path: `/v2/folders/${encodeURIComponent(folderId)}/folders`,
+    auth: context.auth,
+    fetcher: context.fetcher,
+    signal: context.signal,
+    phase: "execute",
+  });
+  const record = readProviderObject(raw, "malformed figma subfolders response");
+  const folders = readProviderArray(record.folders, "malformed figma subfolders response");
+  for (const value of folders) {
+    const folder = readProviderObject(value, "malformed figma subfolder");
+    if (
+      optionalRawString(folder.id) === undefined ||
+      optionalRawString(folder.name) === undefined ||
+      (folder.parent_folder_id !== null && optionalRawString(folder.parent_folder_id) === undefined)
+    ) {
+      throw providerResponseError("malformed figma subfolder: expected id, name, and parent_folder_id");
+    }
+  }
+  return {
+    folders,
     raw: record,
   };
 }

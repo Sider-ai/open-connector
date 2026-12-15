@@ -18,7 +18,7 @@ export const provider: ProviderDefinition = {
       label: "API Key",
       placeholder: "IP2PROXY_API_KEY",
       description:
-        "IP2Proxy Web Service API key passed with the key query parameter. Existing customers can sign in through the IP2Location client area to view it: https://www.ip2location.com/client-area. The official product page documents the current signup status: https://www.ip2location.com/web-service/ip2proxy",
+        "Create or view your API key in the IP2Location.io dashboard: https://www.ip2location.io/dashboard. The key is sent using the key query parameter.",
     },
   ],
   homepageUrl: "https://www.ip2location.com/web-service/ip2proxy",

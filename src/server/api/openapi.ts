@@ -9,6 +9,7 @@ import {
   idempotencyKeyMaxBytes,
   idempotencyRetentionHours,
 } from "../actions/action-idempotency.ts";
+import { maxRedactInputPaths } from "../actions/run-log-summary.ts";
 import {
   oauthConnectionInput,
   apiKeyConnectionInput,
@@ -198,6 +199,11 @@ const catalogLocaleParameters = [
       "Weighted language preferences used only when locale is absent. The selected language is returned in Content-Language.",
   },
 ];
+
+const redactInputPathsProperty = jsonSchema.array(jsonSchema.string(), {
+  maxItems: maxRedactInputPaths,
+  description: `Optional JSON Pointers (RFC 6901) into input whose values the run log must hide, such as /sensitiveData/x_login. The run log stores [redacted] at each listed path whatever the key is called, hides all of an object or array a path points at, and replaces any logged output string that contains a string found there. A path that points at nothing is ignored. The action receives input unchanged and never sees this list, and the list is not part of the Idempotency-Key request identity. A value that is not an array of at most ${maxRedactInputPaths} JSON Pointer strings returns 400 invalid_input before the action runs.`,
+});
 
 const namedConnectionProperties = {
   connectionName: jsonSchema.string({ description: namedConnectionDescription }),
@@ -1095,6 +1101,12 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
             effectiveScopes: jsonSchema.array(jsonSchema.string(), {
               description: "Scopes the runtime will include in new authorization requests.",
             }),
+            configSource: jsonSchema.nullable(
+              jsonSchema.stringEnum(
+                "Where the effective client comes from: OAUTH_<SERVICE>_* deployment variables, or the config stored through this API; null when none is configured.",
+                ["environment", "stored"],
+              ),
+            ),
           },
           {
             required: [
@@ -1107,6 +1119,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
               "auth",
               "requestedScopes",
               "effectiveScopes",
+              "configSource",
             ],
             description: "OAuth client config summary safe for the local console.",
           },
@@ -2125,6 +2138,7 @@ function createOAuthConfigPath(): Record<string, unknown> {
         200: jsonResponse({ $ref: "#/components/schemas/OAuthClientConfigSummary" }),
         400: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
         404: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
+        409: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
       },
     },
     delete: {
@@ -2144,6 +2158,7 @@ function createOAuthConfigPath(): Record<string, unknown> {
           ),
         ),
         404: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
+        409: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
       },
     },
   };
@@ -2215,6 +2230,7 @@ function actionRunBody(input: JsonSchema, description: string): Record<string, u
         schema: jsonSchema.object(
           {
             input,
+            redactInputPaths: redactInputPathsProperty,
             ...namedConnectionProperties,
           },
           { description },

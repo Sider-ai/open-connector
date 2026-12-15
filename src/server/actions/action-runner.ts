@@ -26,7 +26,12 @@ import {
 } from "../../providers/provider-runtime.ts";
 import { SaasError, saasExecutionFailureKind } from "../../saas/saas-client.ts";
 import { bindTransitFilesToScope } from "../files/transit-file-store.ts";
-import { safeProviderFailureDiagnostic, safeRunLogError, summarizeForRunLog } from "./run-log-summary.ts";
+import {
+  createRunLogRedaction,
+  safeProviderFailureDiagnostic,
+  safeRunLogError,
+  summarizeForRunLog,
+} from "./run-log-summary.ts";
 
 export interface ActionRunnerOptions extends RuntimeExecutionOptions {
   /** Correlate the runtime log with the embedding host request. */
@@ -44,6 +49,11 @@ export interface ActionRunnerOptions extends RuntimeExecutionOptions {
 export interface RunActionInput {
   actionId: string;
   input: unknown;
+  /**
+   * Validated RFC 6901 JSON Pointers into `input` whose values the run log entry hides. The action
+   * receives `input` unchanged and never sees this list.
+   */
+  redactInputPaths?: readonly string[];
   caller: RunLogCaller;
   connectionName?: string;
   connectionId?: string;
@@ -109,6 +119,9 @@ export class ActionRunner {
       requestId: getExecutionTimings()?.requestId,
     };
     this.options.logger?.info(logContext, "action run started");
+    // Resolve and summarize input before the action runs: an executor may change the input object it receives.
+    const redaction = createRunLogRedaction(input.input, input.redactInputPaths);
+    const inputSummary = summarizeForRunLog(input.input, redaction.input);
     const startedAtMs = Date.now();
     const startedAt = new Date(startedAtMs).toISOString();
     let policy: ActionPolicyDecision = input.policy.evaluate(action);
@@ -239,8 +252,8 @@ export class ActionRunner {
       runtimeTokenId: input.runtimeTokenId,
       ...(input.scope === undefined ? {} : { scope: input.scope }),
       policy,
-      inputSummary: summarizeForRunLog(input.input),
-      outputSummary: result.ok ? summarizeForRunLog(result.output) : undefined,
+      inputSummary,
+      outputSummary: result.ok ? summarizeForRunLog(result.output, redaction.output) : undefined,
       ...auditError,
     };
 

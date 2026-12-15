@@ -12,13 +12,14 @@ import type {
   OAuthClientConfig,
   OAuthClientConfigInput,
   OAuthClientConfigService,
+  OAuthClientSnapshot,
 } from "./oauth-client-config-service.ts";
 
 import { createHash, randomBytes } from "node:crypto";
 import { ConnectionError } from "../connection-error.ts";
 import { normalizeConnectionName } from "../connection-service.ts";
 import { ProviderDispatchRequestError, withProviderHttpDispatchResult } from "../providers/provider-runtime.ts";
-import { resolveRequestedOAuthScopes } from "./oauth-client-config-service.ts";
+import { resolveOAuthClientSnapshot, resolveRequestedOAuthScopes } from "./oauth-client-config-service.ts";
 import { exchangeOAuthCode } from "./oauth-code-exchange.ts";
 import { readOAuthScopes } from "./oauth-scopes.ts";
 
@@ -69,7 +70,7 @@ export interface OAuthAuthorizationState {
    * browser is at the provider. Absent on states created before it was recorded.
    */
   redirectUri?: string;
-  clientConfig?: OAuthClientConfig;
+  clientConfig?: OAuthClientSnapshot;
 }
 
 export interface OAuthFlowServiceOptions {
@@ -159,7 +160,6 @@ export class OAuthFlowService {
     const request: PendingConnectionRequest = {
       ...pending,
       connectionName,
-      clientConfig: config,
       connectionRequestId: crypto.randomUUID(),
       owner: input.owner,
       expiresAt: new Date(Date.parse(pending.createdAt) + 10 * 60_000).toISOString(),
@@ -260,7 +260,9 @@ export class OAuthFlowService {
       issuer: auth.issuer,
       requireIssuer: auth.requireIssuer,
       redirectUri,
-      clientConfig: input.clientConfig || auth.issuer ? config : undefined,
+      clientConfig: input.clientConfig
+        ? config
+        : (this.clientConfigs.snapshotEnvironmentClient(config) ?? (requestConfig || auth.issuer ? config : undefined)),
     };
 
     const authorizationUrl = new URL(this.clientConfigs.resolveEndpointUrl(service, auth.authorizationUrl, config));
@@ -322,7 +324,7 @@ export class OAuthFlowService {
     try {
       assertOAuthIssuer(pending, input.callbackParameters?.iss);
       const auth = this.clientConfigs.getOAuthDefinition(pending.service);
-      const savedConfig = pending.clientConfig ?? (await this.clientConfigs.getConfig(pending.service));
+      const savedConfig = await resolveOAuthClientSnapshot(this.clientConfigs, pending.service, pending.clientConfig);
       if (!savedConfig) {
         throw new OAuthFlowError(
           "oauth_client_config_required",
@@ -366,7 +368,10 @@ export class OAuthFlowService {
           oauthClientId: config.clientId,
           oauthClientExtra: config.extra,
           oauthClientSecretExtra: config.secretExtra,
-          oauthClientConfig: pending.clientConfig ? config : undefined,
+          oauthClientConfig: pending.clientConfig && {
+            ...pending.clientConfig,
+            requestedScopes: config.requestedScopes,
+          },
         },
       };
 

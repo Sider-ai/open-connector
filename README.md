@@ -29,7 +29,7 @@ prebuilt Actions to agents and applications.
   <tr>
     <td width="33.33%" valign="top">Managed OAuth and hosted runtime, ready to use. No deployment or OAuth app setup.</td>
     <td width="33.33%" valign="top">Run locally or on your own infrastructure with Docker or Node.js. You manage storage and OAuth apps.</td>
-    <td width="33.33%" valign="top"><strong>Cloudflare</strong>, <strong>Fly.io</strong>, <strong>RepoCloud</strong>, <strong>nibrun</strong>, <strong>NEXUS AI</strong>, <strong>Pethost</strong>, <strong>ZopDay</strong>, and more.</td>
+    <td width="33.33%" valign="top"><strong>Cloudflare</strong>, <strong>Fly.io</strong>, <strong>RepoCloud</strong>, <strong>nibrun</strong>, <strong>NEXUS AI</strong>, <strong>Pethost</strong>, <strong>ZopDay</strong>, <strong>Weeny Cloud</strong>, <strong>Prisma</strong>, and more.</td>
   </tr>
   <tr>
     <td width="33.33%" align="center">🚀 <a href="https://oomol.com/docs/connector-saas/"><strong>OOMOL Hosted</strong></a></td>
@@ -96,9 +96,9 @@ It is a self-hostable AI workflow automation platform where coding agents like C
 
 ### <img src="https://leina.ai/favicon-32.png" alt="Leina" width="18" height="18" /> Leina
 
-[Leina](https://leina.ai/) is a ready-to-use AI assistant built on top of OpenConnector for teams that do not want to build their own agent or chat frontend.
+[Leina](https://leina.ai/?utm_source=github&utm_medium=referral&utm_campaign=open_connector_readme) ([open-source architecture](https://leina.ai/open-source/?utm_source=github&utm_medium=referral&utm_campaign=open_connector_readme) · [China site](https://leinabot.com/open-source/?utm_source=github&utm_medium=referral&utm_campaign=open_connector_readme)) is a ready-to-use AI assistant built on top of OpenConnector for teams that do not want to build their own agent or chat frontend.
 
-Leina connects to 1,000+ SaaS apps and lets you customize agents with your own app connections, skills, and knowledge bases for information lookup, reporting, and daily operations across Slack, Microsoft Teams, Discord, and Telegram.
+Leina connects to 1,000+ SaaS apps and lets you customize agents with your own app connections, skills, and knowledge bases for information lookup, reporting, and daily operations across Slack, Microsoft Teams, Discord, and Telegram (plus WeCom, Feishu, and DingTalk on the [China site](https://leinabot.com/?utm_source=github&utm_medium=referral&utm_campaign=open_connector_readme)).
 
 ## Dashboard Preview
 

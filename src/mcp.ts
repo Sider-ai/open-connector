@@ -3,15 +3,29 @@ import type { ConnectionService, ConnectionSummary } from "./connection-service.
 import type { ActionPolicyDecision, ActionPolicySnapshot } from "./core/action-policy.ts";
 import type { ActionSearchIndexProvider } from "./core/action-search.ts";
 import type { AuthType } from "./core/types.ts";
+import type { CustomMcpRecord } from "./custom-mcp/definition.ts";
 import type { ActionRunner, ActionRunResult } from "./server/actions/action-runner.ts";
 import type { McpOutputMode } from "./server/mcp-settings.ts";
 import type { RuntimeGrant } from "./server/storage/runtime-token-service.ts";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 
-import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import {
+  createMcpHandler,
+  McpServer,
+  ProtocolError,
+  ProtocolErrorCode,
+  ResourceNotFoundError,
+} from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { ConnectionError } from "./connection-error.ts";
 import { createActionSearchIndexProvider, searchActions as searchActionIndex } from "./core/action-search.ts";
+import {
+  CustomMcpResourceAccessError,
+  listCustomMcpResourceTemplates,
+  listCustomMcpResources,
+  readCustomMcpResource,
+} from "./custom-mcp/resources.ts";
+import { maxRedactInputPaths, readRedactInputPaths } from "./server/actions/run-log-summary.ts";
 import { renderActionMarkdown } from "./server/api/action-markdown.ts";
 
 /**
@@ -24,6 +38,8 @@ export interface IMcpServerOptions {
   actionSearch?: ActionSearchIndexProvider;
   outputMode?: McpOutputMode;
   getPolicySnapshot(): Promise<ActionPolicySnapshot>;
+  /** Custom MCP records visible to this request, when Resource passthrough is available. */
+  customMcpRecords?: () => readonly CustomMcpRecord[];
   runtimeGrant?: RuntimeGrant;
   signal?: AbortSignal;
 }
@@ -150,6 +166,12 @@ const mcpToolConfigs = {
         .record(z.string(), z.unknown())
         .default({})
         .describe("Action input object matching the selected action guide."),
+      redactInputPaths: z
+        .array(z.string())
+        .optional()
+        .describe(
+          `Optional JSON Pointers (RFC 6901) into input, at most ${maxRedactInputPaths}, such as /sensitiveData/x_login. The run log stores [redacted] at each path, whatever the key is called, and replaces any logged output string that contains a string found there. The action still receives input unchanged.`,
+        ),
       connectionName: optionalConnectionNameSchema,
     }),
   },
@@ -200,11 +222,77 @@ export function createMcpServer(options: IMcpServerOptions): McpServer {
     toolResult(await getActionGuide(options, actionId, connectionName), options.outputMode),
   );
 
-  server.registerTool("execute_action", mcpToolConfigs.execute_action, async ({ actionId, input, connectionName }) =>
-    toolResult(await executeAction(options, actionId, input, connectionName), options.outputMode),
+  server.registerTool(
+    "execute_action",
+    mcpToolConfigs.execute_action,
+    async ({ actionId, input, redactInputPaths, connectionName }) =>
+      toolResult(await executeAction(options, actionId, input, redactInputPaths, connectionName), options.outputMode),
   );
 
+  registerCustomMcpResourceHandlers(server, options);
+
   return server;
+}
+
+function registerCustomMcpResourceHandlers(server: McpServer, options: IMcpServerOptions): void {
+  if (!options.customMcpRecords) return;
+  server.server.registerCapabilities({ resources: { listChanged: false } });
+
+  server.server.setRequestHandler("resources/list", async () => {
+    const policy = await loadResourcePolicy(options);
+    return {
+      resources: await listCustomMcpResources({
+        records: options.customMcpRecords!(),
+        connections: options.connections,
+        policy,
+        signal: options.signal,
+      }),
+    };
+  });
+
+  server.server.setRequestHandler("resources/templates/list", async () => {
+    const policy = await loadResourcePolicy(options);
+    return {
+      resourceTemplates: await listCustomMcpResourceTemplates({
+        records: options.customMcpRecords!(),
+        connections: options.connections,
+        policy,
+        signal: options.signal,
+      }),
+    };
+  });
+
+  server.server.setRequestHandler("resources/read", async (request) => {
+    const policy = await loadResourcePolicy(options);
+    try {
+      return await readCustomMcpResource(
+        {
+          records: options.customMcpRecords!(),
+          connections: options.connections,
+          policy,
+          signal: options.signal,
+        },
+        request.params.uri,
+      );
+    } catch (error) {
+      if (error instanceof CustomMcpResourceAccessError) {
+        if (error.code === "not_found") throw new ResourceNotFoundError(request.params.uri);
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message);
+      }
+      throw new ProtocolError(
+        ProtocolErrorCode.InternalError,
+        error instanceof Error ? error.message : "Resource read failed.",
+      );
+    }
+  });
+}
+
+async function loadResourcePolicy(options: IMcpServerOptions): Promise<ActionPolicySnapshot> {
+  try {
+    return await options.getPolicySnapshot();
+  } catch {
+    throw new ProtocolError(ProtocolErrorCode.InternalError, "Runtime policy is unavailable.");
+  }
 }
 
 /**
@@ -367,11 +455,16 @@ async function executeAction(
   options: IMcpServerOptions,
   actionId: string,
   input: Record<string, unknown>,
+  redactInputPaths: string[] | undefined,
   connectionName: string | undefined,
 ): Promise<ToolPayload> {
   const action = options.catalog.actionsById.get(actionId);
   if (!action) {
     return errorPayload("unknown_action", `Unknown action: ${actionId}`);
+  }
+  const redaction = readRedactInputPaths(redactInputPaths);
+  if (!redaction.ok) {
+    return errorPayload("invalid_input", redaction.message);
   }
 
   let policy: ActionPolicySnapshot;
@@ -394,6 +487,7 @@ async function executeAction(
   const run = await options.actions.run({
     actionId,
     input,
+    redactInputPaths: redaction.paths,
     caller: "mcp",
     connectionName,
     policy,

@@ -175,5 +175,37 @@
         <a href="../zopday.md"><strong>Руководство по развертыванию (англ.)</strong></a>
       </td>
     </tr>
+    <tr>
+      <td valign="middle" align="center">
+        <a href="https://weeny.cloud/"><img src="../../assets/deployment-options/weeny-cloud.svg" alt="Weeny Cloud" width="140"></a>
+      </td>
+      <td valign="top"><strong>Преимущества:</strong> Запустите OpenConnector на своей виртуальной машине с приватным HTTPS и постоянным хранилищем SQLite. Шаблон развёртывания поддерживает Weeny Cloud.<br><br>
+        <strong>Стоимость:</strong> <a href="https://weeny.cloud/pricing">Стоимость ВМ</a>
+      </td>
+      <td valign="middle" align="center">
+        <a href="https://weeny.cloud/deploy/open-connector"><strong>Развернуть</strong></a><br>
+        <a href="https://weeny.cloud/recipes/open-connector">Руководство по настройке</a>
+      </td>
+    </tr>
+    <tr>
+      <td valign="middle" align="center">
+        <a href="https://www.prisma.io/"><img src="../../assets/deployment-options/prisma.svg" alt="Prisma" width="140"></a>
+      </td>
+      <td valign="top">
+        Запуск релизного бинарного файла для Linux x64 как сервиса Prisma Compute; состояние runtime хранится в базе данных
+        Prisma Postgres в том же проекте. В папке для развертывания лежат только бинарный файл и
+        <code>package.json</code>; Prisma CLI загружает ее, и сервис получает HTTPS URL. Постоянного диска нет, поэтому
+        PostgreSQL обязателен, а миграции выполняются перед первым развертыванием.
+        <br><br>
+        <strong>Преимущества:</strong> не нужны Dockerfile и реестр образов, сервис и база данных управляются одним CLI, простаивающий сервис приостанавливается и возобновляет работу при следующем запросе.
+        <br><br>
+        <strong>Цены:</strong> тариф Free для Compute включает 1 миллион запросов, 360 ГБ-часов памяти и 4 vCPU-часа в месяц без оплаты по использованию. Платные тарифы начинаются от $10 в месяц плюс оплата по использованию.
+        Использование Prisma Postgres учитывается отдельно. См.
+        <a href="https://www.prisma.io/pricing">цены Prisma</a>.
+      </td>
+      <td valign="middle" align="center">
+        <a href="../prisma.md"><strong>Руководство по развертыванию (англ.)</strong></a>
+      </td>
+    </tr>
   </tbody>
 </table>

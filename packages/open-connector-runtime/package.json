@@ -1,6 +1,6 @@
 {
   "name": "@liushuangls/open-connector-runtime",
-  "version": "1.11.0-sider.1",
+  "version": "1.12.0-sider.1",
   "description": "OpenConnector providers, actions, OAuth primitives, and execution runtime for Node.js",
   "license": "SEE LICENSE IN LICENSE.txt",
   "repository": {

@@ -25,6 +25,11 @@ through runtime options to admit, delay or deny each upstream HTTP attempt.
 | `OOMOL_CONNECT_EVENT_VERIFY_TOKEN`          | unset                     | Dedicated bearer token for the `slackbot`, `microsoft_teams_bot` and `feishu_app_bot` `/events/verify` routes; they return 404 when unset. Not an admin/runtime token.                                                                                                                                                                                                                                           |
 | `OOMOL_CONNECT_MCP_OUTPUT_MODE`             | `compatible`              | MCP result format on Node and Cloudflare: `compatible` returns complete JSON text and structured data; `compact` keeps structured data with short text. Enable `compact` only when all clients consume `structuredContent`. Invalid values are rejected. Embedding hosts use `mcpOutputMode`; see [MCP result delivery](runtime-api.md#mcp).                                                                     |
 | `OOMOL_CONNECT_ALLOWED_CUSTOM_OAUTH`        | unset                     | Enables connection-scoped OAuth apps for `*` or a comma-separated service list.                                                                                                                                                                                                                                                                                                                                  |
+| `OAUTH_<SERVICE>_CLIENT_ID`                 | unset                     | Cloudflare Workers only: OAuth app client id of a provider, taking precedence over the admin API. See [OAuth apps from the environment](cloudflare.md#oauth-apps-from-the-environment).                                                                                                                                                                                                                          |
+| `OAUTH_<SERVICE>_CLIENT_SECRET`             | unset                     | Cloudflare Workers only: the client secret paired with `OAUTH_<SERVICE>_CLIENT_ID`.                                                                                                                                                                                                                                                                                                                              |
+| `OAUTH_<SERVICE>_SCOPES`                    | unset                     | Cloudflare Workers only: comma- or space-separated scope subset of that OAuth app.                                                                                                                                                                                                                                                                                                                               |
+| `OAUTH_<SERVICE>_REDIRECT_URI`              | unset                     | Cloudflare Workers only: redirect URI override of that OAuth app.                                                                                                                                                                                                                                                                                                                                                |
+| `OAUTH_<SERVICE>_<FIELD>`                   | unset                     | Cloudflare Workers only: a client config field of that OAuth app, the field key in upper snake case.                                                                                                                                                                                                                                                                                                             |
 | `OOMOL_CONNECT_JWKS_URI`                    | unset                     | Node-only JWKS endpoint for validating runtime JWT access tokens.                                                                                                                                                                                                                                                                                                                                                |
 | `OOMOL_CONNECT_JWT_ISSUER`                  | unset                     | Expected `iss` claim for runtime JWT access tokens.                                                                                                                                                                                                                                                                                                                                                              |
 | `OOMOL_CONNECT_JWT_AUDIENCE`                | unset                     | Expected API `aud` claim for runtime JWT access tokens.                                                                                                                                                                                                                                                                                                                                                          |
@@ -234,7 +239,7 @@ private targets are rejected during connection setup.
 Some self-hosted services are only reachable over a LAN or an overlay network
 such as Tailscale or NetBird. To allow those connections, set
 `OOMOL_CONNECT_ALLOW_PRIVATE_NETWORK=true`. When enabled, connections for the
-self-hosted providers that opt in (**Apache Doris**, **Dokploy**, **n8n**, **GitLab**,
+self-hosted providers that opt in (**Apache Doris**, **Argo CD**, **Dokploy**, **n8n**, **GitLab**,
 **Gitea**, **Home Assistant**, **IMAP Mailbox**, **Kubernetes**, **SFTP**, and others) may target:
 
 - RFC 1918 ranges: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
@@ -337,6 +342,40 @@ server has a publicly trusted certificate works on Workers without it.
 For a private API server address, also enable
 `OOMOL_CONNECT_ALLOW_PRIVATE_NETWORK=true`.
 
+### Argo CD
+
+The `argocd` provider connects with a bearer token and the URL you open Argo CD at,
+including its root path if it has one. It reads application state, drift, events and
+logs, and can refresh, sync, roll back, stop an operation and run resource actions.
+
+Prefer a project role token, which cannot reach outside its project. Create a role
+with the permissions the connection needs, then a token for it:
+
+```bash
+argocd proj role create my-project connector
+argocd proj role add-policy my-project connector --resource applications --action get --permission allow --object '*'
+argocd proj role add-policy my-project connector --resource applications --action sync --permission allow --object '*'
+argocd proj role add-policy my-project connector --resource logs --action get --permission allow --object '*'
+argocd proj role create-token my-project connector --expires-in 2160h
+```
+
+`applications, get` is enough for a read-only connection without logs. Running resource
+actions also needs `applications, action/*` or a narrower
+[action permission](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#the-action-action).
+
+Argo CD refuses a rollback while an application syncs automatically. Syncs and rollbacks
+started through the connector leave resources that are gone from the source in place.
+
+The `argocd.on_application_event` Trigger polls for finished or failed syncs and for
+applications that become degraded or healthy. It needs only `applications, get`. It
+reports the state it finds, so an application that degrades and recovers between two
+polls is not reported as degraded.
+
+For a certificate from a private authority, supply it as the CA certificate. The limits
+described for [Kubernetes](#kubernetes) apply: it is the only CA trusted for that
+connection, and Cloudflare Workers cannot use one. A private server address or plain
+`http://` also needs `OOMOL_CONNECT_ALLOW_PRIVATE_NETWORK=true`.
+
 ### Corporate VPN host exceptions
 
 Some corporate VPNs map public SaaS domains into private or benchmark address
@@ -403,7 +442,9 @@ What changes operationally:
 Cloudflare uses the same environment variable names for origin, static auth tokens, execution
 policy, transit file limits, and data encryption. The JWT settings above, `PORT`, `HOST`,
 `OOMOL_CONNECT_DATA_DIR`, `OOMOL_CONNECT_CATALOG_LAZY_SCHEMAS`, and
-`OOMOL_CONNECT_CATALOG_SCHEMA_CACHE_FILES` are Node-only settings.
+`OOMOL_CONNECT_CATALOG_SCHEMA_CACHE_FILES` are Node-only settings. The `OAUTH_<SERVICE>_*` OAuth apps
+are a Worker-only setting; see
+[OAuth apps from the environment](cloudflare.md#oauth-apps-from-the-environment).
 
 The Worker runtime also requires these bindings in `wrangler.local.jsonc`. Copy
 `wrangler.example.jsonc` to `wrangler.local.jsonc` and fill in your own Cloudflare resource IDs

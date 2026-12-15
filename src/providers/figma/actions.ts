@@ -10,7 +10,7 @@ const rawObjectSchema = s.record(rawValueSchema, { description: "The raw JSON ob
 const rawArraySchema = s.array("The raw JSON array returned by the Figma API.", rawObjectSchema);
 const figmaFileKeySchema = s.string("The Figma file key or branch key from a Figma file URL.", { minLength: 1 });
 const figmaMainFileKeySchema = s.string("The main Figma file key from a Figma file URL.", { minLength: 1 });
-const figmaProjectIdSchema = s.string("The Figma project ID.", { minLength: 1 });
+const figmaFolderIdSchema = s.string("The Figma folder ID.", { minLength: 1 });
 const figmaTeamIdSchema = s.string("The Figma team ID from a Figma team URL.", { minLength: 1 });
 const figmaCommentIdSchema = s.string("The Figma comment ID.", { minLength: 1 });
 const figmaEmojiSchema = s.string("The emoji reaction shortcode to add or delete.", { minLength: 1 });
@@ -78,14 +78,14 @@ const commentReactionOutputSchema = s.requiredObject("A Figma comment reaction r
 const deleteCommentReactionOutputSchema = s.requiredObject("The result of deleting a Figma comment reaction.", {
   deleted: s.boolean("Whether the delete request completed successfully."),
 });
-const projectsOutputSchema = s.requiredObject("Figma projects returned by the connector.", {
-  projects: rawArraySchema,
+const foldersOutputSchema = s.requiredObject("Figma folders returned by the connector.", {
+  folders: rawArraySchema,
   raw: rawObjectSchema,
 });
-const projectMetadataOutputSchema = s.requiredObject("Figma project metadata returned by the connector.", {
+const folderMetadataOutputSchema = s.requiredObject("Figma folder metadata returned by the connector.", {
   metadata: rawObjectSchema,
 });
-const projectFilesOutputSchema = s.requiredObject("Figma project files returned by the connector.", {
+const folderFilesOutputSchema = s.requiredObject("Figma folder files returned by the connector.", {
   files: rawArraySchema,
   raw: rawObjectSchema,
 });
@@ -131,7 +131,7 @@ const devResourceUpdateSchema: JsonSchema = {
 };
 
 interface FigmaActionSource {
-  name: FigmaActionName;
+  name: string;
   operationType: ActionDefinition["operationType"];
   description: string;
   requiredScopes: string[];
@@ -139,34 +139,6 @@ interface FigmaActionSource {
   inputSchema: JsonSchema;
   outputSchema: JsonSchema;
 }
-
-export type FigmaActionName =
-  | "get_current_user"
-  | "get_file_metadata"
-  | "get_file"
-  | "get_file_nodes"
-  | "render_images"
-  | "get_image_fills"
-  | "list_file_versions"
-  | "list_comments"
-  | "post_comment"
-  | "delete_comment"
-  | "list_comment_reactions"
-  | "post_comment_reaction"
-  | "delete_comment_reaction"
-  | "list_team_projects"
-  | "get_project_metadata"
-  | "list_project_files"
-  | "list_file_components"
-  | "list_file_component_sets"
-  | "list_file_styles"
-  | "get_component"
-  | "get_component_set"
-  | "get_style"
-  | "get_dev_resources"
-  | "create_dev_resources"
-  | "update_dev_resources"
-  | "delete_dev_resource";
 
 const figmaActionSources: FigmaActionSource[] = [
   {
@@ -369,42 +341,69 @@ const figmaActionSources: FigmaActionSource[] = [
     outputSchema: deleteCommentReactionOutputSchema,
   },
   {
-    name: "list_team_projects",
+    name: "list_team_folders",
     operationType: "read",
-    description: "List projects visible to the authenticated user in a Figma team.",
-    requiredScopes: ["projects:read"],
-    providerPermissions: ["projects:read"],
-    inputSchema: s.requiredObject("Input parameters for listing Figma team projects.", {
+    description:
+      "List top-level folders in a Figma team. Use list_folder_subfolders with each folder ID to explore nested folders.",
+    requiredScopes: ["folders:read"],
+    providerPermissions: ["folders:read"],
+    inputSchema: s.requiredObject("Input parameters for listing Figma team folders.", {
       teamId: figmaTeamIdSchema,
     }),
-    outputSchema: projectsOutputSchema,
+    outputSchema: foldersOutputSchema,
   },
   {
-    name: "get_project_metadata",
+    name: "list_folder_subfolders",
     operationType: "read",
-    description: "Get metadata for a Figma project.",
-    requiredScopes: ["project_metadata:read"],
-    providerPermissions: ["project_metadata:read"],
-    inputSchema: s.requiredObject("Input parameters for reading Figma project metadata.", {
-      projectId: figmaProjectIdSchema,
+    description:
+      "List direct subfolders of a Figma folder. Call again with a returned folder ID to explore deeper levels.",
+    requiredScopes: ["folders:read"],
+    providerPermissions: ["folders:read"],
+    inputSchema: s.requiredObject("The parent folder to explore.", {
+      folderId: s.string("The parent Figma folder ID.", { minLength: 1 }),
     }),
-    outputSchema: projectMetadataOutputSchema,
+    outputSchema: s.requiredObject("Direct subfolders visible to the authenticated user.", {
+      folders: s.array(
+        "Direct child folders.",
+        s.object(
+          "A Figma folder.",
+          {
+            id: s.string("The folder ID."),
+            name: s.string("The folder name."),
+            parent_folder_id: s.nullable(s.string("The parent folder ID.")),
+          },
+          { required: ["id", "name", "parent_folder_id"], additionalProperties: true },
+        ),
+      ),
+      raw: rawObjectSchema,
+    }),
   },
   {
-    name: "list_project_files",
+    name: "get_folder_metadata",
     operationType: "read",
-    description: "List files in a Figma project.",
-    requiredScopes: ["projects:read"],
-    providerPermissions: ["projects:read"],
+    description: "Get metadata for a Figma folder.",
+    requiredScopes: ["folder_metadata:read"],
+    providerPermissions: ["folder_metadata:read"],
+    inputSchema: s.requiredObject("Input parameters for reading Figma folder metadata.", {
+      folderId: figmaFolderIdSchema,
+    }),
+    outputSchema: folderMetadataOutputSchema,
+  },
+  {
+    name: "list_folder_files",
+    operationType: "read",
+    description: "List files in a Figma folder.",
+    requiredScopes: ["folders:read"],
+    providerPermissions: ["folders:read"],
     inputSchema: s.object(
-      "Input parameters for listing Figma project files.",
+      "Input parameters for listing Figma folder files.",
       {
-        projectId: figmaProjectIdSchema,
+        folderId: figmaFolderIdSchema,
         branchData: s.boolean("Whether Figma should include branch metadata for files."),
       },
-      { required: ["projectId"], optional: ["branchData"] },
+      { required: ["folderId"], optional: ["branchData"] },
     ),
-    outputSchema: projectFilesOutputSchema,
+    outputSchema: folderFilesOutputSchema,
   },
   {
     name: "list_file_components",

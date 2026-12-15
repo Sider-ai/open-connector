@@ -187,9 +187,17 @@ function normalizeUnipileDsn(value: unknown): string {
     throw new ProviderRequestError(400, "dsn is required");
   }
 
-  const withoutProtocol = raw.replace("https://", "").replace("http://", "");
+  // Strip only a leading scheme, in any letter case.
+  const withoutProtocol = raw.replace(/^https?:\/\//iu, "");
   const host = withoutProtocol.split("/")[0]?.trim().toLowerCase();
-  if (!host || host.includes(" ") || host.includes("?")) {
+  // A DSN is a host name with an optional port, such as api1.unipile.com:13111.
+  // Anything else, like the "ftp:" left over from ftp://host, is not a host.
+  const port = /:(\d+)$/u.exec(host)?.[1];
+  if (
+    !host ||
+    !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?$/u.test(host) ||
+    (port !== undefined && (Number(port) < 1 || Number(port) > 65535))
+  ) {
     throw new ProviderRequestError(400, "dsn must be a valid Unipile host");
   }
   return host;
@@ -205,7 +213,10 @@ function buildUnipileAccountLabel(dsn: string): string {
 }
 
 async function readUnipilePayload(response: Response): Promise<unknown> {
-  const text = await response.text().catch(() => "");
+  const text = await response.text().catch((error) => {
+    if (isAbortLikeError(error)) throw error;
+    return "";
+  });
   if (!text.trim()) {
     return null;
   }
